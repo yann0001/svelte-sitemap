@@ -23,6 +23,8 @@ npm install svelte-sitemap --save-dev
 # bun add -d svelte-sitemap
 ```
 
+Requires Node.js 20+ and SvelteKit 2 or 3. The Vite plugin needs Vite 5+.
+
 ## 🚀 Usage
 
 > If you're using SvelteKit with Vite (which is the default), you can integrate the sitemap generation directly into the Vite build pipeline.
@@ -44,6 +46,8 @@ export default defineConfig({
 ```
 
 The sitemap is generated automatically at the end of every `vite build`. All [options](#%EF%B8%8F-options) are supported.
+
+> **SvelteKit 3:** keep your `sveltekit({ adapter: … })` options as they are and just add `svelteSitemap()` after it. Examples in this README use plain `sveltekit()` for brevity.
 
 ---
 
@@ -130,21 +134,122 @@ node my-script.js
 
 ## ⚙️ Options
 
-Options are defined as **config file keys** (camelCase). Use it in your `svelte-sitemap.config.ts` file.
-_The same options are also available as **CLI flags** for legacy use._
+Options are defined as camelCase properties. Use them directly in your Vite plugin configuration in `vite.config.ts`.
+_The same options are also available as config file keys or CLI flags for legacy use._
 
-| Config key        | CLI flag                   | Description                                                                                                         | Default | Example                                     |
-| ----------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------- | ------------------------------------------- |
-| `domain`          | `--domain`, `-d`           | Your domain **[required]**                                                                                          | -       | `domain: 'https://mydomain.com'`            |
-| `outDir`          | `--out-dir`, `-o`          | Custom build folder                                                                                                 | `build` | `outDir: 'dist'`                            |
-| `additional`      | `--additional`, `-a`       | Additional pages outside of SvelteKit                                                                               | -       | `additional: ['my-page', 'my-second-page']` |
-| `ignore`          | `--ignore`, `-i`           | Ignore files or folders (glob patterns)                                                                             | `[]`    | `ignore: ['**/admin/**', 'my-secret-page']` |
-| `trailingSlashes` | `--trailing-slashes`, `-t` | Add trailing slashes                                                                                                | `false` | `trailingSlashes: true`                     |
-| `resetTime`       | `--reset-time`, `-r`       | Set lastModified time to now                                                                                        | `false` | `resetTime: true`                           |
-| `changeFreq`      | `--change-freq`, `-c`      | Set change frequency [options](https://github.com/bartholomej/svelte-sitemap/blob/master/src/dto/global.dto.ts#L23) | -       | `changeFreq: 'daily'`                       |
-| `debug`           | `--debug`                  | Show some useful logs                                                                                               | -       | `debug: true`                               |
-| -                 | `--help`, `-h`             | Display usage info                                                                                                  | -       | -                                           |
-| -                 | `--version`, `-v`          | Show version                                                                                                        | -       | -                                           |
+| Config key        | CLI flag                   | Description                                                                               | Default | Example                                            |
+| ----------------- | -------------------------- | ----------------------------------------------------------------------------------------- | ------- | -------------------------------------------------- |
+| `domain`          | `--domain`, `-d`           | Your domain **[required]**                                                                | -       | `domain: 'https://mydomain.com'`                   |
+| `outDir`          | `--out-dir`, `-o`          | Custom build folder                                                                       | `build` | `outDir: 'dist'`                                   |
+| `additional`      | `--additional`, `-a`       | Additional pages outside of SvelteKit                                                     | -       | `additional: ['my-page', 'my-second-page']`        |
+| `ignore`          | `--ignore`, `-i`           | Ignore files or folders (glob patterns)                                                   | `[]`    | `ignore: ['**/admin/**', 'my-secret-page']`        |
+| `trailingSlashes` | `--trailing-slashes`, `-t` | Add trailing slashes                                                                      | `false` | `trailingSlashes: true`                            |
+| `resetTime`       | `--reset-time`, `-r`       | Set lastModified time to now                                                              | `false` | `resetTime: true`                                  |
+| `changeFreq`      | `--change-freq`, `-c`      | Set change frequency: `always`, `hourly`, `daily`, `weekly`, `monthly`, `yearly`, `never` | -       | `changeFreq: 'daily'`                              |
+| `debug`           | `--debug`                  | Show some useful logs                                                                     | -       | `debug: true`                                      |
+| `transform`       | -                          | Customize or exclude each page, see [Transform](#-transform)                              | -       | `transform: (config, path) => ({ priority: 0.8 })` |
+| -                 | `--help`, `-h`             | Display usage info                                                                        | -       | -                                                  |
+| -                 | `--version`, `-v`          | Show version                                                                              | -       | -                                                  |
+
+## 🪄 Transform
+
+The `transform` option gives you full control over each sitemap entry. It is called for every page with your options (`config`) and the page `path`, and returns the fields you want to change.
+
+This is useful for setting per-page `priority`, `changefreq` or `lastmod`, or adding `alternateRefs` for multilingual sites.
+
+```typescript
+// vite.config.ts
+import { sveltekit } from '@sveltejs/kit/vite';
+import { svelteSitemap } from 'svelte-sitemap/vite';
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  plugins: [
+    sveltekit(),
+    svelteSitemap({
+      domain: 'https://example.com',
+      changeFreq: 'monthly',
+      transform: (config, path) => {
+        if (path === '/') {
+          return { priority: 1.0, changefreq: 'daily' };
+        }
+        if (path.startsWith('/blog')) {
+          return { priority: 0.8, changefreq: 'weekly' };
+        }
+        // Other pages keep the defaults
+      }
+    })
+  ]
+});
+```
+
+How it works:
+
+- `path` is the page path without the domain, e.g. `/`, `/about` or `/blog/my-post` (`/about/` with `trailingSlashes: true`). Pages from `additional` are passed too.
+- Returned fields are **merged with the defaults** (`changeFreq`, `lastmod` from `resetTime`), so return only what you want to change.
+- Return nothing (`undefined`) to keep the page as it is, or `null` to exclude it from the sitemap.
+- `transform` can be `async`, so you can fetch data (e.g. from your CMS) before returning.
+- It works in the Vite plugin, the config file and the API. There is no CLI flag for it.
+
+Fields you can return:
+
+| Field           | Description                                                                                   | Example                                            |
+| --------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `loc`           | Page URL. Defaults to the page URL. A relative path (e.g. `/about`) is prefixed with `domain` | `loc: '/about-us'`                                 |
+| `lastmod`       | Last modification date                                                                        | `lastmod: '2026-10-06'`                            |
+| `changefreq`    | Change frequency, overrides `changeFreq`                                                      | `changefreq: 'weekly'`                             |
+| `priority`      | Priority from `0.0` to `1.0`                                                                  | `priority: 0.8`                                    |
+| `alternateRefs` | Language versions of the page, see [below](#alternate-refs-hreflang-for-multilingual-sites)   | `alternateRefs: [{ href: '...', hreflang: 'es' }]` |
+
+### Excluding pages via transform
+
+Return `null` to exclude a page from the sitemap. For fixed paths, the [`ignore`](#-how-to-exclude-a-directory) option is simpler. `transform` is handy when the decision needs some logic:
+
+```typescript
+svelteSitemap({
+  domain: 'https://example.com',
+  transform: async (config, path) => {
+    const drafts = await getDraftSlugs();
+    if (drafts.some((slug) => path === `/blog/${slug}`)) {
+      return null;
+    }
+  }
+});
+```
+
+### Alternate refs (hreflang) for multilingual sites
+
+Use `alternateRefs` to add `<xhtml:link rel="alternate" />` entries for each language version of a page. The `xmlns:xhtml` namespace is added to the sitemap automatically, only when some page has `alternateRefs`.
+
+```typescript
+svelteSitemap({
+  domain: 'https://example.com',
+  transform: (config, path) => ({
+    alternateRefs: [
+      { href: `${config.domain}${path}`, hreflang: 'en' },
+      { href: `https://es.example.com${path}`, hreflang: 'es' },
+      { href: `https://fr.example.com${path}`, hreflang: 'fr' }
+    ]
+  })
+});
+```
+
+This produces (for the `/about` page):
+
+```xml
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://example.com/about</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://example.com/about" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://es.example.com/about" />
+    <xhtml:link rel="alternate" hreflang="fr" href="https://fr.example.com/about" />
+  </url>
+</urlset>
+```
+
+> **Tip:** Following Google's guidelines, each URL should include an alternate link pointing to itself as well.
+
+---
 
 ## 🔄 Migration to Vite Plugin
 
@@ -185,7 +290,15 @@ Migrating from the CLI or config file to the Vite plugin is quick and straightfo
    });
    ```
 
----
+## 🤖 AI agents
+
+This repo ships an [Agent Skill](https://agentskills.io) that teaches coding agents (Claude Code, Cursor, Codex and others) how to set up `svelte-sitemap`: it checks your SvelteKit version and adapter, configures the plugin and verifies the generated sitemap.
+
+```bash
+npx skills add bartholomej/svelte-sitemap
+```
+
+Then ask your agent, e.g. _"Add a sitemap to my SvelteKit app"_.
 
 ## 🙋 FAQ
 
@@ -194,13 +307,20 @@ Migrating from the CLI or config file to the Vite plugin is quick and straightfo
 Use `ignore` with glob patterns. For example, to ignore all `admin` folders and one specific page:
 
 ```typescript
-// svelte-sitemap.config.ts
-import type { OptionsSvelteSitemap } from 'svelte-sitemap';
+// vite.config.ts
+import { sveltekit } from '@sveltejs/kit/vite';
+import { svelteSitemap } from 'svelte-sitemap/vite';
+import { defineConfig } from 'vite';
 
-const config: OptionsSvelteSitemap = {
-  domain: 'https://www.example.com',
-  ignore: ['pages/my-secret-page', '**/admin/**']
-};
+export default defineConfig({
+  plugins: [
+    sveltekit(),
+    svelteSitemap({
+      domain: 'https://www.example.com',
+      ignore: ['pages/my-secret-page', '**/admin/**']
+    })
+  ]
+});
 ```
 
 ---
@@ -210,13 +330,20 @@ const config: OptionsSvelteSitemap = {
 If you're using `adapter-vercel`, the output directory is different from the default `build/`:
 
 ```typescript
-// svelte-sitemap.config.ts
-import type { OptionsSvelteSitemap } from 'svelte-sitemap';
+// vite.config.ts
+import { sveltekit } from '@sveltejs/kit/vite';
+import { svelteSitemap } from 'svelte-sitemap/vite';
+import { defineConfig } from 'vite';
 
-const config: OptionsSvelteSitemap = {
-  domain: 'https://www.example.com',
-  outDir: '.vercel/output/static'
-};
+export default defineConfig({
+  plugins: [
+    sveltekit(),
+    svelteSitemap({
+      domain: 'https://www.example.com',
+      outDir: '.vercel/output/static'
+    })
+  ]
+});
 ```
 
 Or check out [other solutions](https://github.com/bartholomej/svelte-sitemap/issues/16#issuecomment-961414454) and join the discussion.
@@ -225,22 +352,43 @@ Or check out [other solutions](https://github.com/bartholomej/svelte-sitemap/iss
 
 ### 🟠 Cloudflare adapter
 
-If you're using `@sveltejs/adapter-cloudflare`, you need to exclude `sitemap.xml` from Cloudflare's routing in `svelte.config.js`:
+`@sveltejs/adapter-cloudflare` writes prerendered pages to `.svelte-kit/cloudflare`, so set `outDir` to it and ignore the `404.html` page the adapter creates:
 
-```diff
--import adapter from '@sveltejs/adapter-auto';
-+import adapter from '@sveltejs/adapter-cloudflare';
+```typescript
+// vite.config.ts
+import { sveltekit } from '@sveltejs/kit/vite';
+import { svelteSitemap } from 'svelte-sitemap/vite';
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  plugins: [
+    sveltekit(),
+    svelteSitemap({
+      domain: 'https://www.example.com',
+      outDir: '.svelte-kit/cloudflare',
+      ignore: ['404.html']
+    })
+  ]
+});
+```
+
+Then exclude `sitemap.xml` from Cloudflare's routing in `svelte.config.js`:
+
+```javascript
+// svelte.config.js
+import adapter from '@sveltejs/adapter-cloudflare';
 
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
-    kit: {
--       adapter: adapter()
-+       adapter: adapter({ routes: { include: ['/*'], exclude: ['<all>', '/sitemap.xml'] }})
-    }
+  kit: {
+    adapter: adapter({ routes: { include: ['/*'], exclude: ['<all>', '/sitemap.xml'] } })
+  }
 };
 
 export default config;
 ```
+
+> **SvelteKit 3** no longer uses `svelte.config.js`. Pass the adapter to the Vite plugin instead: `sveltekit({ adapter: adapter({ routes: { … } }) })`.
 
 ---
 

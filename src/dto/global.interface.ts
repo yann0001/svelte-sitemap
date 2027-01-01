@@ -56,6 +56,20 @@ export interface Options {
    * @example `additional: ['my-page', 'my-second-page']`
    */
   additional?: string[];
+  /**
+   * Custom transform function that is called for each page entry.
+   * It allows you to dynamically modify or filter page attributes (such as priority, changefreq, lastmod, alternateRefs).
+   * Returned fields are merged with the default values of the page.
+   * Returning `null` excludes the page, returning `undefined` keeps the page with its default values.
+   *
+   * @param config The sitemap options.
+   * @param path The path of the page being processed, e.g. `/` or `/about` (`/about/` with `trailingSlashes`).
+   * @returns Fields to override, `null` to skip the page, or `undefined` to keep the defaults.
+   */
+  transform?: (
+    config: OptionsSvelteSitemap,
+    path: string
+  ) => Promise<SitemapField | null | undefined> | SitemapField | null | undefined;
 }
 
 export interface OptionsSvelteSitemap extends Options {
@@ -65,11 +79,47 @@ export interface OptionsSvelteSitemap extends Options {
   domain: string;
 }
 
-export interface PagesJson {
+export interface SitemapFieldAlternateRef {
+  /**
+   * The alternative URL for the page (e.g. for different language versions).
+   */
+  href: string;
+  /**
+   * The language code (e.g. 'en', 'es') or 'x-default' for the alternate URL.
+   */
+  hreflang: string;
+}
+
+export interface SitemapField {
+  /**
+   * The location/URL of the page. Defaults to the page URL.
+   * A relative path (e.g. `/about`) is prefixed with the domain.
+   */
+  loc?: string;
+  /**
+   * The last modified date/time of the page in ISO format.
+   */
+  lastmod?: string;
+  /**
+   * How frequently the page content is likely to change.
+   * @see {@link ChangeFreq}
+   */
+  changefreq?: ChangeFreq;
+  /**
+   * The priority of this URL relative to other URLs on your site. Valid values range from 0.0 to 1.0.
+   */
+  priority?: number | string;
+  /**
+   * Alternative translations or language versions of the page.
+   */
+  alternateRefs?: Array<SitemapFieldAlternateRef>;
+}
+
+export interface PagesJson extends SitemapField {
   /**
    * The path or URL of the page.
    */
-  page: string;
+  page?: string;
   /**
    * How frequently the page content is likely to change.
    */

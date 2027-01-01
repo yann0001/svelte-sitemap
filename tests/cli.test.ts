@@ -1,7 +1,8 @@
-import { execSync } from 'child_process';
+import { execSync, type SpawnSyncReturns } from 'child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { describe, expect, test } from 'vitest';
+import { version } from '../package.json';
 
 const CLI_PATH = join(__dirname, '../src/cli.ts');
 const TSX_CMD = `npx tsx ${CLI_PATH}`;
@@ -10,25 +11,35 @@ function runCli(args: string, cwd?: string) {
   try {
     const stdout = execSync(`${TSX_CMD} ${args}`, { cwd, stdio: 'pipe' });
     return { stdout: stdout.toString(), stderr: '', status: 0 };
-  } catch (e: any) {
+  } catch (e) {
+    const { stdout, stderr, status } = e as SpawnSyncReturns<Buffer>;
     return {
-      stdout: e.stdout?.toString() || '',
-      stderr: e.stderr?.toString() || '',
-      status: e.status
+      stdout: stdout?.toString() || '',
+      stderr: stderr?.toString() || '',
+      status
     };
   }
 }
 
 describe('CLI tests', () => {
   test('should show help when --help is passed', () => {
-    const { stdout, stderr } = runCli('--help');
-    expect(stdout + stderr).toContain('Svelte `sitemap.xml` generator');
-    expect(stdout + stderr).toContain('Options:');
+    const { stdout, status } = runCli('--help');
+    expect(status).toBe(0);
+    expect(stdout).toContain('Svelte `sitemap.xml` generator');
+    expect(stdout).toContain('Options:');
+    expect(stdout).toContain('-h, --help');
   });
 
-  test('should show version when --version is passed', () => {
-    const { stdout, stderr } = runCli('--version');
-    expect(stdout + stderr).toMatch(/svelte-sitemap \d+\.\d+\.\d+/);
+  test('should show only version when --version is passed', () => {
+    const { stdout, status } = runCli('--version');
+    expect(status).toBe(0);
+    expect(stdout.trim()).toBe(`svelte-sitemap ${version}`);
+  });
+
+  test('should show only version when -v is passed', () => {
+    const { stdout, status } = runCli('-v');
+    expect(status).toBe(0);
+    expect(stdout.trim()).toBe(`svelte-sitemap ${version}`);
   });
 
   test('should fail when no domain is provided (CLI)', () => {
@@ -115,9 +126,26 @@ describe('CLI tests', () => {
       const out = stdout + stderr;
 
       expect(out).toContain('Reading config file');
-      expect(out).toContain(
-        'Invalid properties in config file, so I ignore them: invalidProp, nope'
+      expect(out).toContain('Unknown options, so I ignore them: invalidProp, nope');
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test('should not warn on additional property in config file', () => {
+    const tempDir = join(__dirname, 'temp-cli-test-additional-prop');
+    if (!existsSync(tempDir)) mkdirSync(tempDir);
+    try {
+      writeFileSync(
+        join(tempDir, 'svelte-sitemap.config.js'),
+        `export default { domain: 'https://example.com', additional: ['my-page'] }`
       );
+
+      const { stdout, stderr } = runCli('', tempDir);
+      const out = stdout + stderr;
+
+      expect(out).toContain('Reading config file');
+      expect(out).not.toContain('Unknown options');
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

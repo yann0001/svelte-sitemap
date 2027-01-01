@@ -141,6 +141,75 @@ describe('Creating files', () => {
     cleanMap(f);
   });
 
+  test('Sitemap.xml elements follow the sitemap protocol order', async () => {
+    const f = 'build-test-8';
+    const jsonWithData = [
+      {
+        loc: 'https://example.com/',
+        changefreq: 'daily' as const,
+        lastmod: '2026-03-04',
+        priority: 0.8,
+        alternateRefs: [{ href: 'https://es.example.com/', hreflang: 'es' }]
+      }
+    ];
+
+    cleanMap(f);
+    mkdirSync(f);
+    writeSitemap(jsonWithData, { outDir: f, attribution: false }, 'https://example.com');
+
+    const fileContent = readFileSync(`${f}/sitemap.xml`, { encoding: 'utf-8' });
+    expect(fileContent).toContain(`  <url>
+    <loc>https://example.com/</loc>
+    <lastmod>2026-03-04</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="es" href="https://es.example.com/" />
+  </url>`);
+
+    cleanMap(f);
+  });
+
+  test('Sitemap.xml with alternateRefs includes xmlns:xhtml', async () => {
+    const f = 'build-test-6';
+    const jsonWithAlternateRefs = [
+      {
+        page: 'https://example.com/',
+        alternateRefs: [
+          { href: 'https://es.example.com/', hreflang: 'es' },
+          { href: 'https://fr.example.com/', hreflang: 'fr' }
+        ]
+      }
+    ];
+
+    cleanMap(f);
+    mkdirSync(f);
+    writeSitemap(jsonWithAlternateRefs, { outDir: f }, 'https://example.com');
+
+    const fileContent = readFileSync(`${f}/sitemap.xml`, { encoding: 'utf-8' });
+    expect(fileContent).toContain('xmlns:xhtml="http://www.w3.org/1999/xhtml"');
+    expect(fileContent).toContain(
+      '<xhtml:link rel="alternate" hreflang="es" href="https://es.example.com/" />'
+    );
+    expect(fileContent).toContain(
+      '<xhtml:link rel="alternate" hreflang="fr" href="https://fr.example.com/" />'
+    );
+
+    cleanMap(f);
+  });
+
+  test('Sitemap.xml without alternateRefs omits xmlns:xhtml', async () => {
+    const f = 'build-test-7';
+    cleanMap(f);
+    mkdirSync(f);
+    writeSitemap(json, { outDir: f }, 'https://example.com');
+
+    const fileContent = readFileSync(`${f}/sitemap.xml`, { encoding: 'utf-8' });
+    expect(fileContent).not.toContain('xmlns:xhtml');
+    expect(fileContent).not.toContain('xhtml:link');
+
+    cleanMap(f);
+  });
+
   test('Sitemap.xml without attribution', async () => {
     const f = 'build-test-5';
     cleanMap(f);

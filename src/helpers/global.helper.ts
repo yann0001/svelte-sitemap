@@ -8,6 +8,7 @@ import { CHANGE_FREQ, CHUNK, OUT_DIR } from '../const.js';
 import type { ChangeFreq, Options, OptionsSvelteSitemap, PagesJson } from './../dto/index.js';
 import {
   cliColors,
+  errorMsgAllExcluded,
   errorMsgFolder,
   errorMsgHtmlFiles,
   errorMsgWrite,
@@ -16,15 +17,10 @@ import {
 
 const version = pkg.version;
 
-const getUrl = (url: string, domain: string, options: Options) => {
+const getUrl = (page: string, domain: string, options: Options) => {
   let slash: '' | '/' = getSlash(domain);
 
-  let trimmed = url
-    .split((options?.outDir ?? OUT_DIR) + '/')
-    .pop()
-    .replace('index.html', '');
-
-  trimmed = removeHtml(trimmed);
+  let trimmed = removeHtml(page.replace(/^\/+/, '').replace(/(^|\/)index\.html$/, '$1'));
 
   // Add all traling slashes
   if (options?.trailingSlashes) {
@@ -58,31 +54,93 @@ export const removeHtml = (fileName: string) => {
 };
 
 export async function prepareData(domain: string, options?: Options): Promise<PagesJson[]> {
-  const FOLDER = options?.outDir ?? OUT_DIR;
+  const FOLDER = getOutDir(options);
 
-  const ignore = prepareIgnored(options?.ignore, options?.outDir);
+  const ignore = prepareIgnored(options?.ignore);
   const changeFreq = prepareChangeFreq(options);
-  const pages: string[] = await fg(`${FOLDER}/**/*.html`, { ignore });
+  const pages: string[] = await fg('**/*.html', { cwd: FOLDER, ignore });
 
-  if (options.additional) pages.push(...options.additional);
+  if (options?.additional) pages.push(...options.additional);
 
-  const results = pages.map((page) => {
-    return {
-      page: getUrl(page, domain, options),
+  pages.sort();
+
+  const results: PagesJson[] = [];
+  const seen = new Set<string>();
+
+  for (const page of pages) {
+    const url = getUrl(page, domain, options);
+    const pathUrl = getUrl(page, '', options);
+    const path = pathUrl.startsWith('/') ? pathUrl : `/${pathUrl}`;
+
+    const defaultItem: PagesJson = {
+      loc: url,
+      page: url,
       changeFreq: changeFreq,
-      lastMod: options?.resetTime ? new Date().toISOString().split('T')[0] : ''
+      changefreq: changeFreq,
+      lastMod: options?.resetTime ? new Date().toISOString().split('T')[0] : '',
+      lastmod: options?.resetTime ? new Date().toISOString().split('T')[0] : ''
     };
-  });
+
+    let item: PagesJson | null;
+
+    if (options?.transform) {
+      const transformed = await options.transform(options as OptionsSvelteSitemap, path);
+      if (transformed === null) {
+        item = null;
+      } else {
+        item = transformed ? { ...defaultItem, ...transformed } : defaultItem;
+      }
+    } else {
+      item = defaultItem;
+    }
+
+    if (item) {
+      if (!item.loc) item.loc = item.page;
+      if (!item.page) item.page = item.loc;
+
+      if (item.changefreq === undefined && item.changeFreq !== undefined)
+        item.changefreq = item.changeFreq;
+      if (item.changeFreq === undefined && item.changefreq !== undefined)
+        item.changeFreq = item.changefreq;
+
+      if (item.lastmod === undefined && item.lastMod !== undefined) item.lastmod = item.lastMod;
+      if (item.lastMod === undefined && item.lastmod !== undefined) item.lastMod = item.lastmod;
+
+      if (item.loc && item.loc !== url && !/^https?:\/\//.test(item.loc)) {
+        const base = domain.endsWith('/') ? domain.slice(0, -1) : domain;
+        if (item.loc.startsWith('/')) {
+          if (item.loc === '/' && !options?.trailingSlashes) {
+            item.loc = base;
+          } else {
+            item.loc = `${base}${item.loc}`;
+          }
+        } else {
+          const slash = getSlash(domain);
+          item.loc = `${domain}${slash}${item.loc}`;
+        }
+        item.page = item.loc;
+      }
+
+      if (seen.has(item.loc)) continue;
+      seen.add(item.loc);
+      results.push(item);
+    }
+  }
 
   results.sort((a, b) => a.page.localeCompare(b.page));
 
   detectErrors(
     {
       folder: !fs.existsSync(FOLDER),
-      htmlFiles: !pages.length
+      htmlFiles: !pages.length,
+      ignored: !pages.length && !!ignore && (await fg('**/*.html', { cwd: FOLDER })).length > 0
     },
     FOLDER
   );
+
+  if (pages.length && !results.length) {
+    console.error(cliColors.red, errorMsgAllExcluded('transform'));
+  }
 
   await checkPrerenderRoutes(pages, FOLDER, options);
 
@@ -90,11 +148,13 @@ export async function prepareData(domain: string, options?: Options): Promise<Pa
 }
 
 export const detectErrors = (
-  { folder, htmlFiles }: { folder: boolean; htmlFiles: boolean },
+  { folder, htmlFiles, ignored }: { folder: boolean; htmlFiles: boolean; ignored?: boolean },
   outDir: string = OUT_DIR
 ) => {
   if (folder && htmlFiles) {
     console.error(cliColors.red, errorMsgFolder(outDir));
+  } else if (htmlFiles && ignored) {
+    console.error(cliColors.red, errorMsgAllExcluded('ignore'));
   } else if (htmlFiles) {
     // If no page exists, then the static adapter is probably not used
     console.error(cliColors.red, errorMsgHtmlFiles(outDir));
@@ -106,10 +166,9 @@ export const checkPrerenderRoutes = async (pages: string[], outDir: string, opti
   const appDirExists = fs.existsSync(path.join(outDir, '_app'));
 
   if (appDirExists && pages.length > 0) {
-    const hasOnlyRootOrFallback = pages.every((page) => {
-      const relative = path.relative(outDir, page);
-      return relative === 'index.html' || relative === 'fallback.html';
-    });
+    const hasOnlyRootOrFallback = pages.every(
+      (page) => page === 'index.html' || page === 'fallback.html'
+    );
 
     const hasNoAdditional = !options?.additional || options.additional.length === 0;
 
@@ -125,7 +184,7 @@ export const checkPrerenderRoutes = async (pages: string[], outDir: string, opti
 };
 
 export const writeSitemap = (items: PagesJson[], options: Options, domain: string): void => {
-  const outDir = options?.outDir ?? OUT_DIR;
+  const outDir = getOutDir(options);
 
   if (items?.length <= CHUNK.maxSize) {
     createFile(items, options, outDir);
@@ -137,7 +196,7 @@ export const writeSitemap = (items: PagesJson[], options: Options, domain: strin
 
     console.log(
       cliColors.cyanAndBold,
-      `> Oh, your site is huge! Writing sitemap in chunks of ${numberOfChunks} pages and its index sitemap.xml`
+      `> Oh, your site is huge! Writing ${numberOfChunks} sitemaps of up to ${CHUNK.maxSize} pages and their index sitemap.xml`
     );
 
     for (let i = 0; i < items.length; i += CHUNK.maxSize) {
@@ -154,17 +213,42 @@ const createFile = (
   outDir: string,
   chunkId?: number
 ): void => {
-  const sitemap = createXml('urlset');
+  const hasAlternateRefs = items.some(
+    (item) => item.alternateRefs && item.alternateRefs.length > 0
+  );
+  const sitemap = createXml('urlset', hasAlternateRefs);
   addAttribution(sitemap, options);
 
   for (const item of items) {
     const page = sitemap.ele('url');
-    page.ele('loc').txt(item.page);
-    if (item.changeFreq) {
-      page.ele('changefreq').txt(item.changeFreq);
+    // fallbacks for backward compatibility
+    const loc = item.loc || item.page;
+    if (loc) {
+      page.ele('loc').txt(loc);
     }
-    if (item.lastMod) {
-      page.ele('lastmod').txt(item.lastMod);
+
+    const lastmod = item.lastmod || item.lastMod;
+    if (lastmod) {
+      page.ele('lastmod').txt(lastmod);
+    }
+
+    const changefreq = item.changefreq || item.changeFreq;
+    if (changefreq) {
+      page.ele('changefreq').txt(changefreq);
+    }
+
+    if (item.priority !== undefined && item.priority !== null) {
+      page.ele('priority').txt(item.priority.toString());
+    }
+
+    if (item.alternateRefs && Array.isArray(item.alternateRefs)) {
+      for (const ref of item.alternateRefs) {
+        page.ele('xhtml:link', {
+          rel: 'alternate',
+          hreflang: ref.hreflang,
+          href: ref.href
+        });
+      }
     }
   }
 
@@ -206,16 +290,28 @@ const createIndexFile = (
   }
 };
 
-const prepareIgnored = (
-  ignored: string | string[],
-  outDir: string = OUT_DIR
-): string[] | undefined => {
-  let ignore: string[] | undefined;
-  if (ignored) {
-    ignore = Array.isArray(ignored) ? ignored : [ignored];
-    ignore = ignore.map((ignoredPage) => `${outDir}/${ignoredPage}`);
+const prepareIgnored = (ignored: string | string[]): string[] | undefined => {
+  if (!ignored) return undefined;
+
+  const list = Array.isArray(ignored) ? ignored : [ignored];
+  const patterns = new Set<string>();
+
+  for (const raw of list) {
+    if (!raw) continue;
+
+    const entry = raw.replace(/^\/+/, '').replace(/\/+$/, '');
+    if (!entry) continue;
+
+    patterns.add(entry);
+    patterns.add(`${entry}/**`);
+
+    // Flat route files (trailingSlash: false, e.g. build/404.html) aren't matched by the folder pattern
+    if (!entry.endsWith('.html')) {
+      patterns.add(`${entry}.html`);
+    }
   }
-  return ignore;
+
+  return patterns.size ? [...patterns] : undefined;
 };
 
 const prepareChangeFreq = (options: Options): ChangeFreq => {
@@ -227,19 +323,29 @@ const prepareChangeFreq = (options: Options): ChangeFreq => {
     } else {
       console.log(
         cliColors.red,
-        `  × Option \`--change-freq ${options.changeFreq}\` is not a valid value. See docs: https://github.com/bartholomej/svelte-sitemap#options`
+        `  × Change frequency '${options.changeFreq}' is not valid, so I ignore it. Allowed values: ${CHANGE_FREQ.join(', ')}`
       );
     }
   }
   return result;
 };
 
+const getOutDir = (options: Options): string =>
+  path.normalize(options?.outDir ?? OUT_DIR).replace(/(.)[\\/]+$/, '$1');
+
 const getSlash = (domain: string) => (domain.split('/').pop() ? '/' : '');
 
-const createXml = (elementName: 'urlset' | 'sitemapindex'): XMLBuilder => {
-  return create({ version: '1.0', encoding: 'UTF-8' }).ele(elementName, {
+const createXml = (
+  elementName: 'urlset' | 'sitemapindex',
+  hasAlternateRefs = false
+): XMLBuilder => {
+  const attrs: Record<string, string> = {
     xmlns: 'http://www.sitemaps.org/schemas/sitemap/0.9'
-  });
+  };
+  if (hasAlternateRefs) {
+    attrs['xmlns:xhtml'] = 'http://www.w3.org/1999/xhtml';
+  }
+  return create({ version: '1.0', encoding: 'UTF-8' }).ele(elementName, attrs);
 };
 
 const finishXml = (sitemap: XMLBuilder): string => {

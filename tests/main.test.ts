@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import type { ChangeFreq } from '../src/dto';
 import { prepareData } from '../src/helpers/global.helper';
 import { optionsTest, sortbyPage } from './utils-test';
 
@@ -251,7 +252,7 @@ test('Sitemap ignore **/page2', async () => {
 test('Sitemap bad cahngeFreq', async () => {
   const json = await prepareData('https://example.com', {
     ...optionsTest,
-    changeFreq: 'veryverybadchoice' as unknown as any,
+    changeFreq: 'veryverybadchoice' as ChangeFreq,
     debug: true
   });
 
@@ -338,6 +339,48 @@ test('Sitemap ignore Page1', async () => {
     ])
   );
 });
+
+// Regression for #54
+test('Sitemap ignore flat html route (trailing slash false)', async () => {
+  const json = await prepareData('https://example.com', {
+    ...optionsTest,
+    ignore: 'flat',
+    debug: true
+  });
+
+  const pages = json.map((item) => item.page);
+  expect(pages).not.toContain('https://example.com/flat');
+  expect(pages).toContain('https://example.com');
+  expect(pages).toContain('https://example.com/page1');
+});
+
+test('Sitemap ignore flat html route with leading slash', async () => {
+  const json = await prepareData('https://example.com', {
+    ...optionsTest,
+    ignore: '/flat',
+    debug: true
+  });
+
+  const pages = json.map((item) => item.page);
+  expect(pages).not.toContain('https://example.com/flat');
+  expect(pages).toContain('https://example.com');
+});
+
+test('Sitemap ignore array of flat file and folder', async () => {
+  const json = await prepareData('https://example.com', {
+    ...optionsTest,
+    ignore: ['flat', 'page1'],
+    debug: true
+  });
+
+  const pages = json.map((item) => item.page);
+  expect(pages).not.toContain('https://example.com/flat');
+  expect(pages).not.toContain('https://example.com/page1');
+  expect(pages).not.toContain('https://example.com/page1/flat1');
+  expect(pages).not.toContain('https://example.com/page1/subpage1');
+  expect(pages).toContain('https://example.com/page2');
+});
+
 describe('Trailing slashes', () => {
   test('Add trailing slashes', async () => {
     const json = await prepareData('https://example.com/', {
@@ -538,6 +581,123 @@ describe('URI encoding', () => {
         { page: 'https://example.com/already%20encoded', changeFreq: null, lastMod: '' }
       ])
     );
+  });
+});
+
+describe('Page paths', () => {
+  const DIR = 'build-test-paths';
+  const files = [
+    'index.html',
+    'search-index.html',
+    'reindex.html',
+    'rebuild/guide/index.html',
+    `docs/${DIR}/index.html`
+  ];
+
+  beforeAll(() => {
+    for (const file of files) {
+      mkdirSync(`${DIR}/${file}`.split('/').slice(0, -1).join('/'), { recursive: true });
+      writeFileSync(`${DIR}/${file}`, '');
+    }
+  });
+
+  afterAll(() => {
+    if (existsSync(DIR)) rmSync(DIR, { recursive: true, force: true });
+  });
+
+  const expected = [
+    'https://example.com',
+    `https://example.com/docs/${DIR}`,
+    'https://example.com/rebuild/guide',
+    'https://example.com/reindex',
+    'https://example.com/search-index'
+  ];
+
+  test('Flat pages ending with "index" keep their name', async () => {
+    const json = await prepareData('https://example.com', { outDir: DIR });
+
+    expect(json.map((item) => item.page)).toEqual(expected);
+  });
+
+  test.each([`./${DIR}`, `${DIR}/`])('outDir %s gives the same URLs', async (outDir) => {
+    const json = await prepareData('https://example.com', { outDir });
+
+    expect(json.map((item) => item.page)).toEqual(expected);
+  });
+
+  test('Ignore patterns are relative to outDir', async () => {
+    const json = await prepareData('https://example.com', {
+      outDir: `./${DIR}/`,
+      ignore: ['reindex', '**/guide/**']
+    });
+
+    expect(json.map((item) => item.page)).toEqual([
+      'https://example.com',
+      `https://example.com/docs/${DIR}`,
+      'https://example.com/search-index'
+    ]);
+  });
+
+  test('Additional pages that are already prerendered are listed once', async () => {
+    const json = await prepareData('https://example.com', {
+      outDir: DIR,
+      additional: ['reindex', '/search-index/', '/']
+    });
+
+    expect(json.map((item) => item.page)).toEqual(expected);
+  });
+
+  test('Pages that transform maps to the same loc are listed once', async () => {
+    const json = await prepareData('https://example.com', {
+      outDir: DIR,
+      transform: () => ({ loc: '/same' })
+    });
+
+    expect(json.map((item) => item.loc)).toEqual(['https://example.com/same']);
+  });
+
+  test('Relative loc from transform starting with "http" gets the domain', async () => {
+    const json = await prepareData('https://example.com', {
+      outDir: DIR,
+      transform: () => ({ loc: 'http-status' })
+    });
+
+    expect(json.map((item) => item.loc)).toEqual(['https://example.com/http-status']);
+  });
+
+  test('Domain without protocol is not prepended twice', async () => {
+    const json = await prepareData('example.com', { outDir: DIR });
+
+    expect(json.map((item) => item.loc)).toEqual(
+      expected.map((url) => url.replace('https://', ''))
+    );
+  });
+
+  test('Additional pages with a leading slash', async () => {
+    const json = await prepareData('https://example.com', {
+      outDir: DIR,
+      ignore: ['**'],
+      additional: ['/contact', '/blog/']
+    });
+
+    expect(json.map((item) => item.page)).toEqual([
+      'https://example.com/blog',
+      'https://example.com/contact'
+    ]);
+  });
+
+  test('Additional pages with a leading slash and trailing slashes', async () => {
+    const json = await prepareData('https://example.com', {
+      outDir: DIR,
+      ignore: ['**'],
+      additional: ['/contact', '/'],
+      trailingSlashes: true
+    });
+
+    expect(json.map((item) => item.page)).toEqual([
+      'https://example.com/',
+      'https://example.com/contact/'
+    ]);
   });
 });
 

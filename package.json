@@ -1,6 +1,6 @@
 {
   "name": "svelte-sitemap",
-  "version": "4.0.4",
+  "version": "4.1.3",
   "type": "module",
   "description": "Small helper which scans your Svelte routes folder and generates static sitemap.xml",
   "author": "BART! <bart@bartweb.cz>",
@@ -9,9 +9,10 @@
     "start": "tsc -w",
     "build": "tsdown",
     "demo": "tsx demo",
-    "lint": "eslint ./src/**/**/* --fix",
+    "lint": "eslint . --fix",
+    "typecheck": "tsc --noEmit",
     "test": "vitest --watch=false",
-    "test:outdir": "yarn outdir:prepare && OUT_DIR='public' yarn test && yarn outdir:revert",
+    "test:outdir": "yarn outdir:prepare && (OUT_DIR='public' yarn test; s=$?; yarn outdir:revert; exit $s)",
     "outdir:prepare": "mv build public",
     "outdir:revert": "mv public build",
     "test:coverage": "vitest run --coverage",
@@ -37,27 +38,26 @@
     "fast-glob": "^3.3.3",
     "jiti": "^2.7.0",
     "minimist": "^1.2.8",
-    "xmlbuilder2": "^4.0.3"
+    "xmlbuilder2": "^4.1.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/minimist": "^1.2.5",
-    "@types/node": "26.0.1",
-    "@typescript-eslint/eslint-plugin": "^8.62.1",
-    "@typescript-eslint/parser": "^8.62.1",
-    "@vitest/coverage-v8": "4.1.9",
-    "eslint": "^10.6.0",
-    "eslint-config-google": "^0.14.0",
-    "eslint-config-prettier": "^10.1.8",
-    "eslint-plugin-prettier": "^5.5.6",
+    "@types/node": "26.6.11",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "eslint-plugin-prettier": "^5.5.7",
     "husky": "^9.1.7",
-    "prettier": "^3.9.4",
+    "prettier": "^3.10.2",
     "pretty-quick": "^4.2.2",
     "rolldown-plugin-dist-package": "^1.1.0",
-    "tsdown": "^0.22.3",
-    "tsx": "^4.22.4",
+    "tsdown": "^0.23.8",
+    "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "vite": "^8.1.1",
-    "vitest": "^4.1.9"
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public",
@@ -81,7 +81,7 @@
     "build"
   ],
   "engines": {
-    "node": ">= 14.17.0"
+    "node": ">= 20"
   },
   "funding": [
     {
@@ -106,7 +106,7 @@
     }
   ],
   "license": "MIT",
-  "packageManager": "yarn@4.17.0",
+  "packageManager": "yarn@4.18.1",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": "./dist/index.js",
